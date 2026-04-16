@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cargo --version)",
+      "Bash(rustc --version)",
+      "Bash(cargo init:*)",
+      "Bash(cargo build:*)",
+      "Bash(timeout 8 cargo run)",
+      "Bash(timeout 6 cargo run)"
+    ]
+  }
+}

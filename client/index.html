@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <title>call_GPT</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            background: #0a0a0a;
+            color: #e0e0e0;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            overflow: hidden;
+            touch-action: none;
+            height: 100dvh;
+            width: 100vw;
+        }
+
+        /* --- Pairing Screen --- */
+        #pair-screen {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100dvh;
+            padding: 2rem;
+        }
+        #pair-screen h1 { font-size: 2rem; margin-bottom: 0.5rem; color: #fff; }
+        #pair-screen p { color: #888; margin-bottom: 2rem; text-align: center; }
+        #pin-inputs { display: flex; gap: 0.5rem; margin-bottom: 1.5rem; }
+        #pin-inputs input {
+            width: 3rem; height: 3.5rem; text-align: center; font-size: 1.5rem;
+            font-weight: bold; background: #1a1a1a; border: 2px solid #333;
+            border-radius: 0.75rem; color: #fff; outline: none;
+        }
+        #pin-inputs input:focus { border-color: #4a9eff; }
+        #pair-btn {
+            padding: 0.875rem 3rem; font-size: 1.1rem; font-weight: 600;
+            background: #4a9eff; color: #fff; border: none; border-radius: 0.75rem; cursor: pointer;
+        }
+        #pair-btn:disabled { opacity: 0.5; }
+        #pair-error { color: #ff4a4a; margin-top: 1rem; font-size: 0.9rem; }
+
+        /* --- Remote Screen --- */
+        #remote-screen {
+            display: none;
+            width: 100vw;
+            height: 100dvh;
+            position: relative;
+            overflow: hidden;
+        }
+
+        #canvas-wrapper {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            overflow: hidden;
+        }
+
+        #screen-canvas {
+            position: absolute;
+            top: 0; left: 0;
+            transform-origin: 0 0;
+            display: block;
+        }
+
+        /* --- Cursor overlay (drawn on a separate canvas) --- */
+        #cursor-canvas {
+            position: absolute;
+            top: 0; left: 0;
+            transform-origin: 0 0;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        /* --- Toolbar --- */
+        #toolbar {
+            position: fixed;
+            bottom: 0; left: 0; right: 0;
+            background: rgba(20, 20, 20, 0.95);
+            backdrop-filter: blur(10px);
+            display: flex;
+            align-items: center;
+            justify-content: space-around;
+            padding: 0.4rem 0.15rem;
+            padding-bottom: max(0.4rem, env(safe-area-inset-bottom));
+            z-index: 100;
+        }
+        .tb-btn {
+            background: #2a2a2a; border: none; color: #ccc;
+            font-size: 0.7rem; padding: 0.4rem 0.5rem;
+            border-radius: 0.5rem; cursor: pointer;
+            display: flex; flex-direction: column; align-items: center; gap: 0.15rem;
+        }
+        .tb-btn.active { background: #4a9eff; color: #fff; }
+        .tb-btn svg { width: 20px; height: 20px; }
+
+        /* --- Zoom controls --- */
+        #zoom-controls {
+            position: fixed;
+            right: 0.5rem;
+            top: 50%;
+            transform: translateY(-50%);
+            display: flex;
+            flex-direction: column;
+            gap: 0.4rem;
+            z-index: 100;
+        }
+        .zoom-btn {
+            width: 2.5rem; height: 2.5rem;
+            border-radius: 50%;
+            background: rgba(30, 30, 30, 0.85);
+            border: 1px solid #555;
+            color: #fff;
+            font-size: 1.3rem;
+            font-weight: bold;
+            cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .zoom-btn:active { background: #4a9eff; }
+        #zoom-level {
+            color: #aaa;
+            font-size: 0.65rem;
+            text-align: center;
+        }
+
+        /* --- Virtual Keyboard --- */
+        #vkb-overlay {
+            display: none;
+            position: fixed;
+            bottom: 3rem; left: 0; right: 0;
+            background: rgba(30, 30, 30, 0.97);
+            padding: 0.5rem;
+            z-index: 99;
+        }
+        #vkb-input {
+            width: 100%; padding: 0.75rem; font-size: 1rem;
+            background: #1a1a1a; border: 1px solid #444;
+            border-radius: 0.5rem; color: #fff; outline: none;
+        }
+
+        /* --- Status --- */
+        #status-bar {
+            position: fixed;
+            top: 0; left: 0; right: 0;
+            background: rgba(0, 0, 0, 0.7);
+            color: #4a9eff; font-size: 0.7rem;
+            padding: 0.2rem 0.5rem;
+            z-index: 100;
+            display: flex; justify-content: space-between;
+        }
+        #fps-counter { color: #888; }
+    </style>
+</head>
+<body>
+
+    <!-- Pairing Screen -->
+    <div id="pair-screen">
+        <h1>call_GPT</h1>
+        <p>Enter the PIN shown on your computer</p>
+        <div id="pin-inputs">
+            <input type="tel" maxlength="1" data-idx="0" autofocus>
+            <input type="tel" maxlength="1" data-idx="1">
+            <input type="tel" maxlength="1" data-idx="2">
+            <input type="tel" maxlength="1" data-idx="3">
+            <input type="tel" maxlength="1" data-idx="4">
+            <input type="tel" maxlength="1" data-idx="5">
+        </div>
+        <button id="pair-btn">Connect</button>
+        <div id="pair-error"></div>
+    </div>
+
+    <!-- Remote Desktop Screen -->
+    <div id="remote-screen">
+        <div id="status-bar">
+            <span id="status-text">Connected</span>
+            <span id="fps-counter">-- fps</span>
+        </div>
+
+        <div id="canvas-wrapper">
+            <canvas id="screen-canvas"></canvas>
+            <canvas id="cursor-canvas"></canvas>
+        </div>
+
+        <!-- Zoom controls on right edge -->
+        <div id="zoom-controls">
+            <button class="zoom-btn" onclick="zoomIn()">+</button>
+            <div id="zoom-level">1x</div>
+            <button class="zoom-btn" onclick="zoomOut()">-</button>
+            <button class="zoom-btn" style="font-size:0.7rem" onclick="zoomReset()">FIT</button>
+        </div>
+
+        <div id="toolbar">
+            <button class="tb-btn" id="btn-click" onclick="setMode('click')">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3l0 14 4-4 4 8 2-1-4-8 5-1z"/></svg>
+                Tap
+            </button>
+            <button class="tb-btn" id="btn-right" onclick="sendRightClick()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 3v18"/></svg>
+                Right
+            </button>
+            <button class="tb-btn" id="btn-scroll" onclick="setMode('scroll')">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12l7-7 7 7"/></svg>
+                Scroll
+            </button>
+            <button class="tb-btn" id="btn-keyboard" onclick="toggleKeyboard()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h0M10 10h0M14 10h0M18 10h0M8 14h8"/></svg>
+                Keys
+            </button>
+            <button class="tb-btn" id="btn-drag" onclick="setMode('drag')">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4l6 6-8 8H6v-6z"/></svg>
+                Drag
+            </button>
+        </div>
+
+        <div id="vkb-overlay">
+            <input type="text" id="vkb-input" placeholder="Type here..." autocomplete="off" autocapitalize="off">
+        </div>
+    </div>
+
+    <script>
+    // ==========================================================
+    //  State
+    // ==========================================================
+    let token = null;
+    let screenWs = null;
+    let inputWs = null;
+    let mode = 'click'; // click | scroll | drag
+    let isDragging = false;
+    let lastTouch = null;     // last single-finger pos (screen coords)
+    let screenInfo = null;
+    let frameCount = 0;
+    let lastFpsTime = performance.now();
+
+    // Cursor position from server (real PC coords)
+    let cursorX = 0, cursorY = 0;
+
+    // Zoom & pan state
+    let zoom = 1;
+    let panX = 0, panY = 0;
+    const MIN_ZOOM = 1;
+    const MAX_ZOOM = 6;
+
+    const canvas = document.getElementById('screen-canvas');
+    const ctx = canvas.getContext('2d');
+    const cursorCanvas = document.getElementById('cursor-canvas');
+    const cursorCtx = cursorCanvas.getContext('2d');
+    const wrapper = document.getElementById('canvas-wrapper');
+
+    // ==========================================================
+    //  Pairing (unchanged)
+    // ==========================================================
+    const pinInputs = document.querySelectorAll('#pin-inputs input');
+    pinInputs.forEach((inp, i) => {
+        inp.addEventListener('input', () => {
+            if (inp.value && i < pinInputs.length - 1) pinInputs[i + 1].focus();
+        });
+        inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Backspace' && !inp.value && i > 0) pinInputs[i - 1].focus();
+            if (e.key === 'Enter') document.getElementById('pair-btn').click();
+        });
+    });
+
+    document.getElementById('pair-btn').addEventListener('click', async () => {
+        const pin = Array.from(pinInputs).map(i => i.value).join('');
+        if (pin.length !== 6) return;
+        const btn = document.getElementById('pair-btn');
+        btn.disabled = true; btn.textContent = 'Connecting...';
+        try {
+            const res = await fetch('/api/pair', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pin }),
+            });
+            const data = await res.json();
+            if (data.token) { token = data.token; startRemoteSession(); }
+            else { document.getElementById('pair-error').textContent = data.error || 'Failed'; }
+        } catch (e) { document.getElementById('pair-error').textContent = 'Connection failed'; }
+        btn.disabled = false; btn.textContent = 'Connect';
+    });
+
+    // ==========================================================
+    //  Remote Session
+    // ==========================================================
+    async function startRemoteSession() {
+        document.getElementById('pair-screen').style.display = 'none';
+        document.getElementById('remote-screen').style.display = 'block';
+
+        const res = await fetch('/api/info');
+        screenInfo = await res.json();
+
+        // Canvas size = streamed image size (scaled on server)
+        const cw = Math.round(screenInfo.screen_width * screenInfo.scale);
+        const ch = Math.round(screenInfo.screen_height * screenInfo.scale);
+        canvas.width = cw;
+        canvas.height = ch;
+        cursorCanvas.width = cw;
+        cursorCanvas.height = ch;
+
+        // Initial zoom: fit width to viewport
+        const vw = wrapper.clientWidth;
+        zoom = vw / cw;
+        if (zoom < MIN_ZOOM) zoom = MIN_ZOOM;
+        panX = 0; panY = 0;
+        applyTransform();
+
+        connectScreenWs();
+        connectInputWs();
+        setMode('click');
+    }
+
+    function applyTransform() {
+        const t = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+        canvas.style.transform = t;
+        cursorCanvas.style.transform = t;
+        document.getElementById('zoom-level').textContent = zoom.toFixed(1) + 'x';
+    }
+
+    function clampPan() {
+        const vw = wrapper.clientWidth;
+        const vh = wrapper.clientHeight;
+        const cw = canvas.width * zoom;
+        const ch = canvas.height * zoom;
+
+        // If zoomed content is smaller than viewport, center it
+        if (cw <= vw) { panX = (vw - cw) / 2; }
+        else { panX = Math.min(0, Math.max(vw - cw, panX)); }
+
+        if (ch <= vh) { panY = (vh - ch) / 2; }
+        else { panY = Math.min(0, Math.max(vh - ch, panY)); }
+    }
+
+    function wsUrl(path) {
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        return `${proto}//${location.host}${path}`;
+    }
+
+    // ==========================================================
+    //  Zoom controls
+    // ==========================================================
+    function zoomIn() {
+        const vw = wrapper.clientWidth;
+        const vh = wrapper.clientHeight;
+        // Zoom toward center of viewport
+        const cx = vw / 2, cy = vh / 2;
+        zoomAt(cx, cy, zoom * 1.5);
+    }
+    function zoomOut() {
+        const vw = wrapper.clientWidth;
+        const vh = wrapper.clientHeight;
+        const cx = vw / 2, cy = vh / 2;
+        zoomAt(cx, cy, zoom / 1.5);
+    }
+    function zoomReset() {
+        const vw = wrapper.clientWidth;
+        zoom = vw / canvas.width;
+        if (zoom < 0.5) zoom = 0.5;
+        panX = 0; panY = 0;
+        clampPan();
+        applyTransform();
+    }
+    function zoomAt(viewX, viewY, newZoom) {
+        newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, newZoom));
+        // Point in canvas space under (viewX, viewY)
+        const canvasX = (viewX - panX) / zoom;
+        const canvasY = (viewY - panY) / zoom;
+        zoom = newZoom;
+        panX = viewX - canvasX * zoom;
+        panY = viewY - canvasY * zoom;
+        clampPan();
+        applyTransform();
+    }
+
+    // ==========================================================
+    //  Screen WebSocket — receives cursor JSON + JPEG frames
+    // ==========================================================
+    function connectScreenWs() {
+        screenWs = new WebSocket(wsUrl('/ws/screen'));
+        screenWs.binaryType = 'arraybuffer';
+        screenWs.onopen = () => { screenWs.send(token); };
+        screenWs.onmessage = (e) => {
+            if (typeof e.data === 'string') {
+                if (e.data === 'Unauthorized') { alert('Session expired.'); location.reload(); return; }
+                if (e.data === 'OK') return;
+                // Parse cursor position
+                try {
+                    const msg = JSON.parse(e.data);
+                    if (msg.cursor) {
+                        cursorX = msg.cursor.x;
+                        cursorY = msg.cursor.y;
+                    }
+                } catch(_) {}
+                return;
+            }
+            renderFrame(e.data);
+        };
+        screenWs.onclose = () => {
+            document.getElementById('status-text').textContent = 'Disconnected';
+            setTimeout(connectScreenWs, 2000);
+        };
+    }
+
+    function renderFrame(arrayBuffer) {
+        const blob = new Blob([arrayBuffer], { type: 'image/jpeg' });
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            URL.revokeObjectURL(url);
+            drawCursor();
+
+            frameCount++;
+            const now = performance.now();
+            if (now - lastFpsTime > 1000) {
+                document.getElementById('fps-counter').textContent =
+                    `${Math.round(frameCount * 1000 / (now - lastFpsTime))} fps`;
+                frameCount = 0;
+                lastFpsTime = now;
+            }
+        };
+        img.src = url;
+    }
+
+    // ==========================================================
+    //  Cursor drawing — bright, visible arrow + ring
+    // ==========================================================
+    function drawCursor() {
+        cursorCtx.clearRect(0, 0, cursorCanvas.width, cursorCanvas.height);
+
+        // Map real screen coords → canvas coords (account for server-side scale)
+        const cx = cursorX * screenInfo.scale;
+        const cy = cursorY * screenInfo.scale;
+
+        // Size scales inversely with zoom so it stays readable
+        const baseSize = 12 / zoom;
+        const size = Math.max(6, Math.min(20, baseSize));
+
+        cursorCtx.save();
+        cursorCtx.translate(cx, cy);
+
+        // Outer ring (white with shadow for contrast)
+        cursorCtx.shadowColor = 'rgba(0,0,0,0.7)';
+        cursorCtx.shadowBlur = 4;
+
+        // Arrow pointer
+        cursorCtx.beginPath();
+        cursorCtx.moveTo(0, 0);
+        cursorCtx.lineTo(0, size * 1.8);
+        cursorCtx.lineTo(size * 0.5, size * 1.3);
+        cursorCtx.lineTo(size * 1.2, size * 1.2);
+        cursorCtx.closePath();
+        cursorCtx.fillStyle = '#ff3366';
+        cursorCtx.fill();
+        cursorCtx.lineWidth = Math.max(1, size * 0.15);
+        cursorCtx.strokeStyle = '#ffffff';
+        cursorCtx.stroke();
+
+        // Bright dot at tip
+        cursorCtx.shadowBlur = 8;
+        cursorCtx.shadowColor = '#ff3366';
+        cursorCtx.beginPath();
+        cursorCtx.arc(0, 0, Math.max(2, size * 0.25), 0, Math.PI * 2);
+        cursorCtx.fillStyle = '#ffffff';
+        cursorCtx.fill();
+
+        cursorCtx.restore();
+    }
+
+    // ==========================================================
+    //  Input WebSocket
+    // ==========================================================
+    function connectInputWs() {
+        inputWs = new WebSocket(wsUrl('/ws/input'));
+        inputWs.onopen = () => { inputWs.send(token); };
+        inputWs.onclose = () => { setTimeout(connectInputWs, 2000); };
+    }
+
+    function sendInput(cmd) {
+        if (inputWs && inputWs.readyState === WebSocket.OPEN) {
+            inputWs.send(JSON.stringify(cmd));
+        }
+    }
+
+    // ==========================================================
+    //  Touch → screen coordinate mapping (accounts for zoom+pan)
+    // ==========================================================
+    function touchToScreen(touch) {
+        const rect = wrapper.getBoundingClientRect();
+        // Position in viewport relative to wrapper
+        const viewX = touch.clientX - rect.left;
+        const viewY = touch.clientY - rect.top;
+
+        // Reverse the zoom+pan transform → canvas pixel
+        const canvasX = (viewX - panX) / zoom;
+        const canvasY = (viewY - panY) / zoom;
+
+        // Canvas pixel → real screen coordinate (reverse server-side scale)
+        const screenX = canvasX / screenInfo.scale;
+        const screenY = canvasY / screenInfo.scale;
+
+        return {
+            x: Math.round(Math.max(0, Math.min(screenInfo.screen_width, screenX))),
+            y: Math.round(Math.max(0, Math.min(screenInfo.screen_height, screenY))),
+        };
+    }
+
+    // ==========================================================
+    //  Pinch-to-zoom + two-finger pan detection
+    // ==========================================================
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1;
+    let pinchMidX = 0, pinchMidY = 0;
+    let isPinching = false;
+
+    function getTouchDist(t1, t2) {
+        const dx = t1.clientX - t2.clientX;
+        const dy = t1.clientY - t2.clientY;
+        return Math.sqrt(dx * dx + dy * dy);
+    }
+    function getTouchMid(t1, t2) {
+        return {
+            x: (t1.clientX + t2.clientX) / 2,
+            y: (t1.clientY + t2.clientY) / 2,
+        };
+    }
+
+    // ==========================================================
+    //  Touch event handlers
+    // ==========================================================
+    wrapper.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+
+        if (e.touches.length === 2) {
+            // Start pinch zoom
+            isPinching = true;
+            pinchStartDist = getTouchDist(e.touches[0], e.touches[1]);
+            pinchStartZoom = zoom;
+            const mid = getTouchMid(e.touches[0], e.touches[1]);
+            pinchMidX = mid.x;
+            pinchMidY = mid.y;
+            return;
+        }
+
+        if (e.touches.length === 1 && !isPinching) {
+            const touch = e.touches[0];
+            const pos = touchToScreen(touch);
+            lastTouch = pos;
+
+            if (mode === 'click') {
+                sendInput({ type: 'mouse_move', x: pos.x, y: pos.y });
+            } else if (mode === 'drag') {
+                sendInput({ type: 'mouse_move', x: pos.x, y: pos.y });
+                sendInput({ type: 'mouse_down', button: 'left' });
+                isDragging = true;
+            }
+        }
+    }, { passive: false });
+
+    wrapper.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+
+        if (e.touches.length === 2) {
+            // Pinch zoom + pan
+            isPinching = true;
+            const dist = getTouchDist(e.touches[0], e.touches[1]);
+            const mid = getTouchMid(e.touches[0], e.touches[1]);
+            const rect = wrapper.getBoundingClientRect();
+
+            const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM,
+                pinchStartZoom * (dist / pinchStartDist)));
+
+            // Zoom toward the midpoint
+            const viewX = mid.x - rect.left;
+            const viewY = mid.y - rect.top;
+            zoomAt(viewX, viewY, newZoom);
+
+            // Also pan with the midpoint movement
+            panX += (mid.x - pinchMidX);
+            panY += (mid.y - pinchMidY);
+            pinchMidX = mid.x;
+            pinchMidY = mid.y;
+            clampPan();
+            applyTransform();
+            return;
+        }
+
+        if (e.touches.length === 1 && !isPinching) {
+            const touch = e.touches[0];
+            const pos = touchToScreen(touch);
+
+            if (mode === 'click' || mode === 'drag') {
+                sendInput({ type: 'mouse_move', x: pos.x, y: pos.y });
+            } else if (mode === 'scroll' && lastTouch) {
+                const dy = Math.round((lastTouch.y - pos.y) / 10);
+                const dx = Math.round((lastTouch.x - pos.x) / 10);
+                if (dy !== 0 || dx !== 0) {
+                    sendInput({ type: 'scroll', dx: -dx, dy: dy });
+                }
+                lastTouch = pos;
+            }
+        }
+    }, { passive: false });
+
+    wrapper.addEventListener('touchend', (e) => {
+        e.preventDefault();
+
+        if (e.touches.length < 2) {
+            isPinching = false;
+        }
+
+        if (e.touches.length === 0) {
+            if (mode === 'click' && lastTouch) {
+                sendInput({ type: 'mouse_click', button: 'left', double: false });
+            } else if (mode === 'drag' && isDragging) {
+                sendInput({ type: 'mouse_up', button: 'left' });
+                isDragging = false;
+            }
+            lastTouch = null;
+        }
+    }, { passive: false });
+
+    // Double-tap detection
+    let lastTapTime = 0;
+    wrapper.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1 || mode !== 'click') return;
+        const now = Date.now();
+        if (now - lastTapTime < 300) {
+            const pos = touchToScreen(e.touches[0]);
+            sendInput({ type: 'mouse_move', x: pos.x, y: pos.y });
+            sendInput({ type: 'mouse_click', button: 'left', double: true });
+        }
+        lastTapTime = now;
+    }, { passive: true });
+
+    // ==========================================================
+    //  Mode switching
+    // ==========================================================
+    function setMode(m) {
+        mode = m;
+        document.querySelectorAll('.tb-btn').forEach(b => b.classList.remove('active'));
+        const btn = document.getElementById('btn-' + m);
+        if (btn) btn.classList.add('active');
+    }
+
+    function sendRightClick() {
+        if (lastTouch) {
+            sendInput({ type: 'mouse_click', button: 'right', double: false });
+        }
+    }
+
+    // ==========================================================
+    //  Virtual Keyboard
+    // ==========================================================
+    let kbVisible = false;
+
+    function toggleKeyboard() {
+        kbVisible = !kbVisible;
+        document.getElementById('vkb-overlay').style.display = kbVisible ? 'block' : 'none';
+        document.getElementById('btn-keyboard').classList.toggle('active', kbVisible);
+        if (kbVisible) document.getElementById('vkb-input').focus();
+    }
+
+    const vkbInput = document.getElementById('vkb-input');
+    vkbInput.addEventListener('input', () => {
+        const text = vkbInput.value;
+        if (text) { sendInput({ type: 'key_text', text }); vkbInput.value = ''; }
+    });
+    vkbInput.addEventListener('keydown', (e) => {
+        const keyMap = {
+            'Enter': 'enter', 'Backspace': 'backspace', 'Tab': 'tab',
+            'Escape': 'escape', 'ArrowUp': 'up', 'ArrowDown': 'down',
+            'ArrowLeft': 'left', 'ArrowRight': 'right',
+        };
+        if (keyMap[e.key]) { e.preventDefault(); sendInput({ type: 'key_special', key: keyMap[e.key] }); }
+    });
+    </script>
+</body>
+</html>
